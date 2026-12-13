@@ -17,6 +17,7 @@ from niquests import PreparedRequest as Request
 from niquests_mock import MockRouter as Router
 
 from amqcsl import AsyncDBClient, DBClient
+from amqcsl.clients import _http_utils
 from amqcsl.clients._http_utils import AsyncMultipartUpload, MultipartUpload, build_request
 from amqcsl.objects import (
     AlbumTrack,
@@ -1364,3 +1365,107 @@ async def test_cancelling_waiting_requests_does_not_lose_capacity(
         await asyncio.gather(active, next_request)
     assert waiting.call_count == 0
     assert after.call_count == 1
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [
+        niquests.ReadTimeout('Read timed out'),
+        niquests.ConnectionError('Connection reset'),
+        mock_response(503),
+    ],
+)
+async def test_transient_read_failures_are_retried(
+    client: DBClient | AsyncDBClient,
+    router: Router,
+    track: CSLTrack,
+    failure: Exception | Response,
+) -> None:
+    expected = load('sunshine/metadata/sukiforyou')
+    replies = [failure, failure, mock_response(200, json=expected)]
+
+    def reply(request: Request) -> Response:
+        outcome = replies.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    route = router.get(path=f'/api/track/{track.id}/metadata').mock(side_effect=reply)
+    meta = await finish(client.get_metadata(track))
+    assert meta == from_json(cast(JSONMetadata, expected), CSLMetadata)
+    assert route.call_count == 3
+
+
+async def test_read_retries_stop_after_limit(
+    client: DBClient | AsyncDBClient,
+    router: Router,
+    track: CSLTrack,
+) -> None:
+    route = router.get(path=f'/api/track/{track.id}/metadata').mock(side_effect=niquests.ReadTimeout('Read timed out'))
+    with pytest.raises(niquests.ReadTimeout):
+        await finish(client.get_metadata(track))
+    assert route.call_count == 1 + len(_http_utils.RETRY_DELAYS)
+
+
+@pytest.mark.parametrize('status', [400, 401, 500])
+async def test_other_read_errors_are_not_retried(
+    client: DBClient | AsyncDBClient,
+    router: Router,
+    track: CSLTrack,
+    status: int,
+) -> None:
+    route = router.get(path=f'/api/track/{track.id}/metadata').respond(status_code=status, json={})
+    with pytest.raises(niquests.HTTPError):
+        await finish(client.get_metadata(track))
+    assert route.call_count == 1
+
+
+@pytest.mark.parametrize('failure', [niquests.ReadTimeout('Read timed out'), mock_response(503)])
+async def test_writes_are_not_retried(
+    client: DBClient | AsyncDBClient,
+    router: Router,
+    track: CSLTrack,
+    failure: Exception | Response,
+) -> None:
+    def reply(request: Request) -> Response:
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    route = router.put(f'/api/track/{track.id}').mock(side_effect=reply)
+    with pytest.raises(niquests.RequestException):
+        await finish(client.track_edit(track, name='Retried'))
+    assert route.call_count == 1
+
+
+@pytest.mark.parametrize('client', ['async'], indirect=True)
+async def test_read_retries_release_request_slot_while_waiting(
+    client: DBClient | AsyncDBClient,
+    router: Router,
+    track: CSLTrack,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert isinstance(client, AsyncDBClient)
+    client.max_request_count = 1
+    monkeypatch.setattr(_http_utils, 'RETRY_DELAYS', (0.1,))
+    order: list[str] = []
+
+    def metadata(request: Request) -> Response:
+        order.append('metadata')
+        if len(order) == 1:
+            raise niquests.ReadTimeout('Read timed out')
+        return mock_response(
+            404, json={'statusCode': 404, 'errors': {'generalErrors': ['Song does not have metadata']}}
+        )
+
+    def edit(request: Request) -> Response:
+        order.append('edit')
+        return mock_response()
+
+    router.get(path=f'/api/track/{track.id}/metadata').mock(side_effect=metadata)
+    router.put(f'/api/track/{track.id}').mock(side_effect=edit)
+    retried = asyncio.create_task(client.get_metadata(track))
+    await settle()
+    await client.track_edit(track, name='Concurrent')
+    assert await retried is None
+    assert order == ['metadata', 'edit', 'metadata']

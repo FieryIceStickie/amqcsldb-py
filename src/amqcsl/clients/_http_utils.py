@@ -138,6 +138,37 @@ def request_options(request: niquests.PreparedRequest) -> RequestOptions:
     return {'timeout': (120, 120) if upload else (10, 30), 'allow_redirects': False}
 
 
+#: Seconds to wait before each retry of a transient read failure
+RETRY_DELAYS: tuple[float, ...] = (1, 2, 4)
+
+
+def retry_delay(
+    request: niquests.PreparedRequest,
+    outcome: niquests.Response | niquests.exceptions.RequestException,
+    attempt: int,
+) -> float | None:
+    """Return how long to wait before resending a failed read, or None if it shouldn't be retried.
+
+    Only GET requests are retried, so edits and uploads are never applied twice.
+
+    Args:
+        request: Request that was sent.
+        outcome: Response or transport error from the latest attempt.
+        attempt: Number of retries already made.
+    """
+    if request.method != 'GET' or attempt >= len(RETRY_DELAYS):
+        return None
+    match outcome:
+        case (
+            niquests.Response(status_code=502 | 503 | 504)
+            | niquests.exceptions.Timeout()
+            | niquests.exceptions.ConnectionError()
+        ):
+            return RETRY_DELAYS[attempt]
+        case _:
+            return None
+
+
 def reject_redirect(response: niquests.Response) -> None:
     """Reject redirect responses instead of following them."""
     if response.status_code is not None and 300 <= response.status_code < 400:

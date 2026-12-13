@@ -10,6 +10,7 @@ from niquests import HTTPError
 from niquests_mock import MockRouter as Router
 
 from amqcsl import AsyncDBClient, DBClient
+from amqcsl.clients import _http_utils
 from amqcsl.exceptions import ClientDoesNotExistError, LoginError
 
 
@@ -210,7 +211,7 @@ async def test_connection_error_during_auth_closes_client(
             case AsyncDBClient():
                 async with client:
                     pass
-    assert router['auth_you'].call_count == 1
+    assert router['auth_you'].call_count == 1 + len(_http_utils.RETRY_DELAYS)
     assert client.client in closed_sessions
 
 

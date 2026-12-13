@@ -1,4 +1,5 @@
 import logging
+import time
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import nullcontext
 from os import PathLike
@@ -44,7 +45,7 @@ from amqcsl.bundles._pages import (
     IterSongsBundle,
     IterTracksBundle,
 )
-from amqcsl.clients._http_utils import MultipartUpload, reject_redirect, request_options
+from amqcsl.clients._http_utils import MultipartUpload, reject_redirect, request_options, retry_delay
 from amqcsl.exceptions import ClientDoesNotExistError
 from amqcsl.objects._db_types import (
     AlbumTrack,
@@ -109,12 +110,27 @@ class DBClient:
         return self._client
 
     def _send_request(self, req: niquests.PreparedRequest) -> niquests.Response:
-        """Send a prepared request with operation-specific timeouts and reject redirects."""
-        body = req.body
-        with body.opened() if isinstance(body, MultipartUpload) else nullcontext():
-            response = self.client.send(req, **request_options(req))
-        reject_redirect(response)
-        return response
+        """Send a prepared request with operation-specific timeouts and reject redirects.
+
+        Transient read failures are retried.
+        """
+        attempt = 0
+        while True:
+            body = req.body
+            try:
+                with body.opened() if isinstance(body, MultipartUpload) else nullcontext():
+                    outcome = self.client.send(req, **request_options(req))
+            except niquests.exceptions.RequestException as error:
+                outcome = error
+            if (delay := retry_delay(req, outcome, attempt)) is None:
+                break
+            attempt += 1
+            logger.warning('Retrying %s %s in %ss after %r', req.method, req.url, delay, outcome)
+            time.sleep(delay)
+        if isinstance(outcome, Exception):
+            raise outcome
+        reject_redirect(outcome)
+        return outcome
 
     def process[R](self, bundle: Bundle[R]) -> R:
         """Processes a bundle (Mainly for internal use)

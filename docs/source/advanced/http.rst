@@ -11,6 +11,10 @@ when using the library's methods, but these are the defaults to keep in mind whe
 * Ordinary requests have a 10-second connect timeout and a 30-second read timeout. These limit how
   long a request can wait to connect or receive data, rather than setting a deadline for the entire
   operation.
+* Reads (GET requests) that time out, lose their connection, or get a 502, 503, or 504 response are
+  retried up to 3 times, waiting 1, 2, then 4 seconds. A warning is logged for each retry. Async
+  retries don't hold a ``max_request_count`` slot while waiting. Edits are never retried, so a timed-out
+  edit raises right away rather than risking being applied twice.
 * Audio uploads use 120 seconds for both timeouts, giving parallel uploads more time to finish.
   Files are streamed from disk in bounded chunks, so waiting uploads don't load the whole file into
   memory, and failed uploads aren't automatically retried.

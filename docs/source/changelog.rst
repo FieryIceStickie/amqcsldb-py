@@ -155,3 +155,6 @@ Changes
 
 Version 1.3.0
 --------------
+
+#. Retry reads that time out, lose their connection, or get a 502/503/504, up to 3 times with backoff.
+   Edits and uploads still aren't retried. See :doc:`advanced/http`.

@@ -10,10 +10,17 @@ from helpers import load, mock_response
 from niquests_mock import MockRouter as Router
 
 import amqcsl
+from amqcsl.clients import _http_utils
 from amqcsl.clients._client_consts import DB_URL
 from amqcsl.objects import CSLTrack, from_json
 from amqcsl.objects._json_types import JSONTrack
 from amqcsl.queues import StandardQueue
+
+
+@pytest.fixture(autouse=True)
+def instant_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Retry transient read failures without waiting between attempts."""
+    monkeypatch.setattr(_http_utils, 'RETRY_DELAYS', (0, 0, 0))
 
 
 @pytest.fixture

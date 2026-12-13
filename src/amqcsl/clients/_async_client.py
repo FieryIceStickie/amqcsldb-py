@@ -47,7 +47,13 @@ from amqcsl.bundles._pages import (
     IterSongsBundle,
     IterTracksBundle,
 )
-from amqcsl.clients._http_utils import MultipartUpload, RequestSemaphore, reject_redirect, request_options
+from amqcsl.clients._http_utils import (
+    MultipartUpload,
+    RequestSemaphore,
+    reject_redirect,
+    request_options,
+    retry_delay,
+)
 from amqcsl.exceptions import ClientDoesNotExistError
 from amqcsl.objects._db_types import (
     AlbumTrack,
@@ -150,21 +156,36 @@ class AsyncDBClient:
         return ContextVar('queue_group', default=None)
 
     async def _send_request(self, req: niquests.PreparedRequest) -> niquests.Response:
-        """Send within the concurrency limit using the shared transport policy."""
-        async with self._request_semaphore:
-            state = self._queue_state.get()
-            if state is not None and state.failed:
-                raise GroupAbortedError('Another bundle in this group failed before this request started')
-            try:
-                body = req.body
-                with body.opened() if isinstance(body, MultipartUpload) else nullcontext():
-                    response = await self.client.send(req, **request_options(req))
-                reject_redirect(response)
-                return response
-            except Exception:
-                if state is not None:
-                    state.failed = True
-                raise
+        """Send within the concurrency limit using the shared transport policy.
+
+        Transient read failures are retried, releasing the request slot while waiting.
+        """
+        state = self._queue_state.get()
+        attempt = 0
+        try:
+            while True:
+                async with self._request_semaphore:
+                    if state is not None and state.failed:
+                        raise GroupAbortedError('Another bundle in this group failed before this request started')
+                    body = req.body
+                    try:
+                        with body.opened() if isinstance(body, MultipartUpload) else nullcontext():
+                            outcome = await self.client.send(req, **request_options(req))
+                    except niquests.exceptions.RequestException as error:
+                        outcome = error
+                if (delay := retry_delay(req, outcome, attempt)) is None:
+                    break
+                attempt += 1
+                logger.warning('Retrying %s %s in %ss after %r', req.method, req.url, delay, outcome)
+                await asyncio.sleep(delay)
+            if isinstance(outcome, Exception):
+                raise outcome
+            reject_redirect(outcome)
+            return outcome
+        except Exception:
+            if state is not None:
+                state.failed = True
+            raise
 
     async def _send_requests(self, requests: Iterable[niquests.PreparedRequest]) -> list[niquests.Response]:
         """Drain every request task before propagating a multi-request bundle failure.
