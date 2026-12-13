@@ -158,3 +158,5 @@ Version 1.3.0
 
 #. Retry reads that time out, lose their connection, or get a 502/503/504, up to 3 times with backoff.
    Edits and uploads still aren't retried. See :doc:`advanced/http`.
+#. Add ``summarize()`` to queues for a plain-text count of pending requests;
+   :py:class:`~amqcsl.queues.GroupedQueue` also counts targets and kinds of edit. See :doc:`advanced/queues`.

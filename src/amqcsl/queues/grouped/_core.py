@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any, ClassVar, Literal, Self, TypedDict, cast, override
 
@@ -23,7 +24,7 @@ from amqcsl.bundles._misc import (
 from amqcsl.objects._db_types import CSLArtistSample, CSLSongSample, CSLTrack
 from amqcsl.objects._serialization import bundle_from_json, bundle_to_json
 
-from .._core import Queue, QueueGroup, is_queueable
+from .._core import Queue, QueueGroup, count_label, is_queueable
 from ._display import display_group
 from ._merging import merge_bundle
 
@@ -191,6 +192,38 @@ def _target(bundle: Bundle[Any]) -> tuple[GroupKind, str, GroupTarget]:
             raise TypeError(
                 f'GroupedQueue does not support {type(bundle).__name__}; expected a track, song, or artist edit'
             )
+
+
+def _request_label(bundle: Bundle[Any]) -> str:
+    """Name the kind of change a supported edit bundle makes, for queue summaries.
+
+    Args:
+        bundle: A flattened bundle accepted by the grouped queue.
+
+    Returns:
+        A singular lowercase description of the edit.
+    """
+    match bundle:
+        case TrackEditBundle():
+            return 'track edit'
+        case TrackAddMetadataBundle():
+            return 'track metadata addition'
+        case TrackDeleteMetadataBundle():
+            return 'track metadata removal'
+        case AddAudioBundle():
+            return 'audio upload'
+        case ImportAudioBundle():
+            return 'audio import'
+        case SongEditBundle():
+            return 'song edit'
+        case SongDeleteBundle():
+            return 'song deletion'
+        case SongAddMetadataBundle():
+            return 'song metadata addition'
+        case SongDeleteMetadataBundle():
+            return 'song metadata removal'
+        case _:
+            return type(bundle).__name__
 
 
 @define(eq=False)
@@ -406,6 +439,27 @@ class GroupedQueue(Queue[GroupedQueueOptions]):
         if not self._order:
             return Text('No pending edits', style='dim')
         return Group(*(self._bucket(kind)[key].display(width) for kind, key in self._order))
+
+    @override
+    def summarize(self) -> str:
+        """Count pending requests and targets, then break the requests down by kind of edit.
+
+        Targets are listed as tracks, songs, then artists. Edit kinds are listed from most
+        to least common, ties keeping first appearance order.
+
+        Returns:
+            A multi-line summary, or a message when the queue is empty.
+        """
+        if not self._order:
+            return 'No pending requests'
+        requests = Counter(_request_label(bundle) for _, bundles in self._ordered_bundles() for bundle in bundles)
+        targets = ((kind, len(self._bucket(kind))) for kind in ('tracks', 'songs', 'artists'))
+        kinds = ' and '.join(count_label(count, kind.removesuffix('s')) for kind, count in targets if count)
+        lines = [
+            f'{count_label(len(self), "pending request")} across {kinds}',
+            *(f'  {count_label(count, label)}' for label, count in requests.most_common()),
+        ]
+        return '\n'.join(lines)
 
     @override
     def to_json(self) -> dict[str, Any]:

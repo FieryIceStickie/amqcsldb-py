@@ -79,6 +79,19 @@ def is_queueable(bundle: Bundle[Any] | StreamingBundle[Any]) -> bool:
             return True
 
 
+def count_label(count: int, noun: str) -> str:
+    """Format a count with a noun pluralized by appending an s.
+
+    Args:
+        count: Number of items.
+        noun: Singular noun describing one item.
+
+    Returns:
+        The count followed by the singular or plural noun.
+    """
+    return f'{count} {noun}' if count == 1 else f'{count} {noun}s'
+
+
 @frozen
 class QueueGroup:
     """An ordered snapshot of bundles to process together.
@@ -261,6 +274,17 @@ class Queue[O: Mapping[str, object]](RichQueueMixin):
             The Rich renderable representing this queue.
         """
         raise NotImplementedError
+
+    def summarize(self) -> str:
+        """Describe the pending work in plain text without performing I/O.
+
+        The default implementation counts the pending requests. Concrete queues
+        can override this to give more detail.
+
+        Returns:
+            A short summary of the pending requests.
+        """
+        return count_label(len(self), 'pending request') if len(self) else 'No pending requests'
 
     def changes_lists(self) -> bool:
         """Check whether pending work can change the client's list cache.

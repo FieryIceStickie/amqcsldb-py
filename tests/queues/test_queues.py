@@ -860,3 +860,12 @@ def test_custom_stream_is_rejected() -> None:
     with pytest.raises(TypeError, match='Streaming.*cannot be queued'):
         queue.enqueue(cast(Bundle[Any], CustomStream()))
     assert not queue
+
+
+def test_standard_summary_counts_pending_requests(track: CSLTrack) -> None:
+    queue = StandardQueue()
+    assert queue.summarize() == 'No pending requests'
+    queue.track_edit(track, name='First')
+    assert queue.summarize() == '1 pending request'
+    queue.enqueue(ParallelBundle([TrackEditBundle(track, name='Second'), TrackEditBundle(track, name='Third')]))
+    assert queue.summarize() == '3 pending requests'

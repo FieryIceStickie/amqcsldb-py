@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Iterator
 from io import StringIO
+from pathlib import Path
 from typing import Any, cast
 
 import niquests
@@ -362,3 +363,26 @@ async def test_async_workers_process_groups_concurrently_and_recover_cancellatio
     assert len(drained) == 2 and len(queue) == 2
     output.seek(0)
     assert GroupedQueue.from_file(output).to_json() == queue.to_json()
+
+
+def test_summary_counts_targets_and_edit_kinds(track: CSLTrack, tmp_path: Path) -> None:
+    other = evolve(track, id='other')
+    song = CSLSong('song', 'Song', None, '2026-01-01', [], [])
+    audio = tmp_path / 'audio.flac'
+    audio.write_bytes(b'audio data')
+    queue = GroupedQueue()
+    assert queue.summarize() == 'No pending requests'
+    queue.song_edit(song, 'New name', None)
+    assert queue.summarize() == '1 pending request across 1 song\n  1 song edit'
+    queue.track_edit(track, name='First edit')
+    queue.track_edit(track, original_name='Merged edit')
+    queue.add_audio(track, audio)
+    queue.track_add_metadata(other, ExtraMetadata(False, 'Language', 'Japanese'))
+    queue.track_edit(other, name='Other edit')
+    assert queue.summarize() == (
+        '5 pending requests across 2 tracks and 1 song\n'
+        '  2 track edits\n'
+        '  1 song edit\n'
+        '  1 audio upload\n'
+        '  1 track metadata addition'
+    )

@@ -19,6 +19,7 @@ the client's, but they only add the edit to the queue (and never need ``await``,
 
     Console().print(queue)
     print(len(queue))  # number of pending edits
+    print(queue.summarize())  # e.g. '2 pending requests'
 
 Client edit methods always send immediately. The old client queue, ``commit()``, and ``queue=True`` are gone;
 use a queue instead.
@@ -106,6 +107,17 @@ use a :py:class:`~amqcsl.queues.StandardQueue` for those.
 Printing a grouped queue shows one panel per track or song, with its current name, ID, and artists,
 and the pending changes underneath. Removals are red and additions are green. To change the panel width (100 by default),
 use ``Console().print(queue.display({'width': 80}))``.
+
+For a shorter overview, ``queue.summarize()`` counts the pending requests and targets, then breaks them down by
+kind of edit:
+
+.. code-block:: text
+
+    12 pending requests across 5 tracks and 2 songs
+      5 track edits
+      4 track metadata additions
+      2 audio uploads
+      1 song edit
 
 Overlapping edits
 ~~~~~~~~~~~~~~~~~
