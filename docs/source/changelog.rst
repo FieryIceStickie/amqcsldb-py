@@ -166,3 +166,5 @@ Version 1.3.0
 #. Add :py:mod:`amqcsl.query` for building track, song, and artist filters and sort orders, and ``where``/``order_by`` to
    :py:meth:`~amqcsl.DBClient.iter_tracks`, :py:meth:`~amqcsl.DBClient.iter_songs`, and
    :py:meth:`~amqcsl.DBClient.iter_artists`. See :doc:`advanced/queries`.
+#. Add :py:class:`~amqcsl.workflows.character.CharacterState` for remembering exclusion answers and the last run
+   between script runs; the ``character`` template saves it next to the script. See :doc:`workflows/character`.

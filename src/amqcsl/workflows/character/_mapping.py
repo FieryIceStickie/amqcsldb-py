@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Iterable, Iterator, Sequence
 from typing import Self, overload
 
@@ -10,17 +11,74 @@ from attrs import define, evolve, field
 from amqcsl import AsyncDBClient, DBClient
 from amqcsl.bundles._core import Bundle
 from amqcsl.bundles._misc import GetMetadataBundle
-from amqcsl.objects._db_types import CSLArtist, CSLArtistSample, CSLTrack, ExtraMetadata
+from amqcsl.objects._db_types import CSLArtist, CSLArtistSample, CSLMetadata, CSLTrack, ExtraMetadata
 
 from ._bundles import ApplyArtistToMetaBundle, MakeArtistToMetaBundle
 from ._prompts import async_prompt_should_exclude, prompt_should_exclude
-from ._types import ArtistDict, ArtistKey, ArtistName, ArtistToMeta, AsyncShouldExclude, ExcludeDecision, ShouldExclude
+from ._state import CharacterState
+from ._types import (
+    ArtistDict,
+    ArtistKey,
+    ArtistName,
+    ArtistToMeta,
+    AsyncShouldExclude,
+    ExcludeDecision,
+    Reason,
+    ShouldExclude,
+)
+
+logger = logging.getLogger('amqcsl.workflows.character_metadata')
 
 type _ExclusionRequest = tuple[
     ApplyArtistToMetaBundle,
     Sequence[CSLArtist],
     asyncio.Future[Bundle[None] | None],
 ]
+
+
+def _restore_state(
+    state: CharacterState,
+    metadata: dict[CSLArtistSample, Sequence[ExtraMetadata]],
+    excluded: set[str],
+) -> set[str]:
+    """Apply saved exclusions, forgetting any for artists that now have character metadata.
+
+    Args:
+        state: Saved script state, updated in place.
+        metadata: Character metadata found for the artist dictionary.
+        excluded: Artist IDs excluded while building the mapping.
+
+    Returns:
+        The excluded IDs combined with the remaining saved exclusions.
+    """
+    mapped = state.excluded_artists.keys() & {artist.id for artist in metadata}
+    if mapped:
+        logger.info(f'Forgetting {len(mapped)} saved exclusions for artists now in the dictionary')
+        state.forget_artists(mapped)
+    return excluded | state.excluded_artists.keys()
+
+
+def _remember(
+    state: CharacterState,
+    track: CSLTrack,
+    reasons: Sequence[Reason],
+    decision: ExcludeDecision,
+) -> None:
+    """Save a prompt answer that should apply to later runs.
+
+    Args:
+        state: Script state to update.
+        track: Track the answer was given for.
+        reasons: Unresolved artists shown with the prompt.
+        decision: The answer; errors aren't remembered.
+    """
+    match decision:
+        case ExcludeDecision.EXCLUDE:
+            state.exclude(reason.artist for reason in reasons)
+        case ExcludeDecision.IGNORE:
+            state.ignore(track)
+        case ExcludeDecision.ERROR:
+            pass
 
 
 @define
@@ -31,6 +89,7 @@ class SyncArtistToMeta(ArtistToMeta):
     metadata: dict[CSLArtistSample, Sequence[ExtraMetadata]]
     excluded_artists: set[str] = field(factory=set[str])
     _exclude_rules: tuple[ArtistName, ...] = field(default=(), repr=False)
+    state: CharacterState = field(factory=CharacterState, repr=False, eq=False)
 
     @classmethod
     def create(
@@ -40,6 +99,7 @@ class SyncArtistToMeta(ArtistToMeta):
         search_phrases: Sequence[str] = (),
         sep: str = ', ',
         exclude: Sequence[ArtistKey] = (),
+        state: CharacterState | None = None,
     ) -> Self:
         metadata, excluded = client.process(
             MakeArtistToMetaBundle(
@@ -52,7 +112,8 @@ class SyncArtistToMeta(ArtistToMeta):
             )
         )
         rules = (*(ArtistName.from_key(key) for key in dict.fromkeys(exclude)),)
-        return cls(client, metadata, excluded, rules)
+        state = state if state is not None else CharacterState()
+        return cls(client, metadata, _restore_state(state, metadata, excluded), rules, state)
 
     def apply(
         self,
@@ -60,12 +121,20 @@ class SyncArtistToMeta(ArtistToMeta):
         should_exclude: ShouldExclude = prompt_should_exclude,
     ) -> Bundle[None] | None:
         """Return prepared track edits without enqueueing or committing them."""
+        if track.id in self.state.ignored_tracks:
+            return None
+
+        def decide(track: CSLTrack, reasons: Sequence[Reason], existing: CSLMetadata | None) -> ExcludeDecision:
+            decision = should_exclude(track, reasons, existing)
+            _remember(self.state, track, reasons, decision)
+            return decision
+
         return self._client.process(
             ApplyArtistToMetaBundle(
                 track,
                 self.metadata,
                 self.excluded_artists,
-                should_exclude,
+                decide,
                 exclude_rules=self._exclude_rules,
             )
         )
@@ -90,6 +159,7 @@ class AsyncArtistToMeta(ArtistToMeta):
     metadata: dict[CSLArtistSample, Sequence[ExtraMetadata]]
     excluded_artists: set[str] = field(factory=set[str])
     _exclude_rules: tuple[ArtistName, ...] = field(default=(), repr=False)
+    state: CharacterState = field(factory=CharacterState, repr=False, eq=False)
     _lock: asyncio.Lock = field(factory=asyncio.Lock, init=False, repr=False, eq=False)
     _prompt_lock: asyncio.Lock = field(factory=asyncio.Lock, init=False, repr=False, eq=False)
 
@@ -101,6 +171,7 @@ class AsyncArtistToMeta(ArtistToMeta):
         search_phrases: Sequence[str] = (),
         sep: str = ', ',
         exclude: Sequence[ArtistKey] = (),
+        state: CharacterState | None = None,
     ) -> Self:
         metadata, excluded = await client.process(
             MakeArtistToMetaBundle(
@@ -113,7 +184,8 @@ class AsyncArtistToMeta(ArtistToMeta):
             )
         )
         rules = (*(ArtistName.from_key(key) for key in dict.fromkeys(exclude)),)
-        return cls(client, metadata, excluded, rules)
+        state = state if state is not None else CharacterState()
+        return cls(client, metadata, _restore_state(state, metadata, excluded), rules, state)
 
     async def _prepare(
         self,
@@ -132,6 +204,7 @@ class AsyncArtistToMeta(ArtistToMeta):
             if reasons:
                 result = should_exclude(bundle.track, reasons, bundle.existing_metadata)
                 decision = await result if inspect.isawaitable(result) else result
+                _remember(self.state, bundle.track, reasons, decision)
                 async with self._lock:
                     reasons, metas = bundle.analyze(fetched)
                     return bundle.resolve(reasons, metas, lambda _track, _reasons, _existing: decision)
@@ -144,7 +217,7 @@ class AsyncArtistToMeta(ArtistToMeta):
         decisions: asyncio.Queue[_ExclusionRequest] | None = None,
     ) -> Bundle[None] | None:
         """Fetch track dependencies, obtain a decision, and build unqueued edits."""
-        if track.type in ('OffVocal', 'Instrumental'):
+        if track.type in ('OffVocal', 'Instrumental') or track.id in self.state.ignored_tracks:
             return None
         bundle = ApplyArtistToMetaBundle(
             track,
@@ -238,6 +311,7 @@ def make_artist_to_meta(
     search_phrases: Sequence[str] = (),
     sep: str = ', ',
     exclude: Sequence[ArtistKey] = (),
+    state: CharacterState | None = None,
 ) -> SyncArtistToMeta: ...
 @overload
 def make_artist_to_meta(
@@ -246,6 +320,7 @@ def make_artist_to_meta(
     search_phrases: Sequence[str] = (),
     sep: str = ', ',
     exclude: Sequence[ArtistKey] = (),
+    state: CharacterState | None = None,
 ) -> Awaitable[AsyncArtistToMeta]: ...
 
 
@@ -255,6 +330,7 @@ def make_artist_to_meta(
     search_phrases: Sequence[str] = (),
     sep: str = ', ',
     exclude: Sequence[ArtistKey] = (),
+    state: CharacterState | None = None,
 ) -> SyncArtistToMeta | Awaitable[AsyncArtistToMeta]:
     """Create a mapping from character names, with parallel global and fallback searches.
 
@@ -264,14 +340,15 @@ def make_artist_to_meta(
         search_phrases: Global searches run before querying unmatched names.
         sep: Separator for character names.
         exclude: Artist rules matched as credits and group members are encountered, without extra searches.
+        state: Saved answers from earlier runs; new exclusion and ignore answers are recorded in it.
 
     Returns:
         A sync mapping, or an awaitable yielding an async mapping.
     """
     match client:
         case DBClient():
-            return SyncArtistToMeta.create(client, artists, search_phrases, sep=sep, exclude=exclude)
+            return SyncArtistToMeta.create(client, artists, search_phrases, sep=sep, exclude=exclude, state=state)
         case AsyncDBClient():
-            return AsyncArtistToMeta.create(client, artists, search_phrases, sep=sep, exclude=exclude)
+            return AsyncArtistToMeta.create(client, artists, search_phrases, sep=sep, exclude=exclude, state=state)
         case _:
             raise TypeError(f'Expected DBClient or AsyncDBClient, received {type(client).__name__}')

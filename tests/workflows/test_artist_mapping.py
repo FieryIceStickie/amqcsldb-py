@@ -1458,3 +1458,63 @@ async def test_exclusion_callbacks_receive_existing_metadata_without_refetching(
     await finish(client.process_queue(pending))
     assert metadata.call_count == 1 and add.call_count == 1
     assert delete.call_count == int(has_metadata)
+
+
+def never_called(_track: CSLTrack, _reasons: Sequence[cm.Reason], _existing: CSLMetadata | None) -> cm.ExcludeDecision:
+    pytest.fail('Saved state should have answered this prompt')
+
+
+async def test_saved_exclusions_skip_prompts(client: DBClient | AsyncDBClient, router: Router) -> None:
+    a, unknown = artist('Alice'), artist('Unknown')
+    mock_search(router, [a])
+    mock_metadata(router)
+    state = cm.CharacterState({'Unknown': 'Unknown'})
+    mapping = await finish(cm.make_artist_to_meta(client, {'Alice': 'A'}, state=state))
+    assert 'Unknown' in mapping.excluded_artists
+    assert await finish(mapping.apply(track(a, unknown), never_called)) is not None
+
+
+async def test_saved_ignored_tracks_skip_requests(client: DBClient | AsyncDBClient, router: Router) -> None:
+    a, unknown = artist('Alice'), artist('Unknown')
+    mock_search(router, [a])
+    metadata = mock_metadata(router)
+    state = cm.CharacterState(ignored_tracks={'skipped': 'Skipped'})
+    mapping = await finish(cm.make_artist_to_meta(client, {'Alice': 'A'}, state=state))
+    assert await finish(mapping.apply(track(a, unknown, track_id='skipped'), never_called)) is None
+    assert metadata.call_count == 0
+
+
+@pytest.mark.parametrize('decision', [*cm.ExcludeDecision])
+async def test_prompt_answers_are_recorded(
+    client: DBClient | AsyncDBClient,
+    router: Router,
+    decision: cm.ExcludeDecision,
+) -> None:
+    a, unknown = artist('Alice'), artist('Unknown')
+    mock_search(router, [a])
+    mock_metadata(router)
+    state = cm.CharacterState()
+    mapping = await finish(cm.make_artist_to_meta(client, {'Alice': 'A'}, state=state))
+    t = evolve(track(a, unknown, track_id='answered'), name='Answered')
+
+    async def answer() -> None:
+        await finish(mapping.apply(t, lambda _track, _reasons, _existing: decision))
+
+    if decision is cm.ExcludeDecision.ERROR:
+        with pytest.raises(AMQCSLError):
+            await answer()
+    else:
+        await answer()
+    assert state.excluded_artists == ({'Unknown': 'Unknown'} if decision is cm.ExcludeDecision.EXCLUDE else {})
+    assert state.ignored_tracks == ({'answered': 'Answered'} if decision is cm.ExcludeDecision.IGNORE else {})
+
+
+async def test_dictionary_entries_replace_saved_exclusions(client: DBClient | AsyncDBClient, router: Router) -> None:
+    a = artist('Alice')
+    mock_search(router, [a])
+    mock_metadata(router)
+    state = cm.CharacterState({'Alice': 'Alice', 'Other': 'Other'})
+    mapping = await finish(cm.make_artist_to_meta(client, {'Alice': 'A'}, state=state))
+    assert state.excluded_artists == {'Other': 'Other'}
+    assert mapping.excluded_artists == {'Other'}
+    assert await finish(mapping.apply(track(a), never_called)) is not None

@@ -218,6 +218,34 @@ Async mappings accept either a regular callback or an async one. Regular callbac
 loop, so use an async callback if it needs to wait. The built-in
 :py:func:`~amqcsl.workflows.character.async_prompt_should_exclude` only runs terminal input in a thread.
 
+Saving progress
+---------------
+
+The ``character`` template keeps a state file next to the script (``bandori.py`` gets ``bandori.state.json``),
+so reruns pick up where the last one left off. It remembers:
+
+* Artists you excluded with ``y``. They're skipped on later runs without asking.
+* Tracks you ignored with ``i``. They're skipped without fetching anything.
+* When the last run started, but only once every queued edit went through. The next run then only looks at tracks
+  updated since then (with a few minutes of overlap), using a :doc:`query <../advanced/queries>`. If you decline
+  the review, quit, or an edit fails, it isn't updated, so the next run covers the same tracks again.
+
+Answers are saved even if the script stops partway. To change your mind, delete the entry from the file, or
+delete ``last_run`` to recheck every track. If you add a previously excluded artist to the dictionary, their saved
+exclusion is dropped so the new entry takes effect.
+
+To use it in your own scripts, load a :py:class:`~amqcsl.workflows.character.CharacterState`, pass it as
+``state``, and save it when you're done:
+
+.. code-block:: python
+
+    state = cm.CharacterState.load('my_script.state.json')
+    try:
+        artist_to_meta = await cm.make_artist_to_meta(client, artists, state=state)
+        ...
+    finally:
+        state.save('my_script.state.json')
+
 One-off edits
 -------------
 

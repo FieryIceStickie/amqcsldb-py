@@ -1,6 +1,7 @@
 from .._workflow_utils import prompt
 from ._mapping import AsyncArtistToMeta, SyncArtistToMeta, make_artist_to_meta
 from ._prompts import async_prompt_should_exclude, prompt_should_exclude
+from ._state import CharacterState
 from ._types import (
     INCOMPLETE_GROUP,
     UNKNOWN_ARTIST,
@@ -23,6 +24,7 @@ __all__ = [
     'ArtistToMeta',
     'AsyncArtistToMeta',
     'AsyncShouldExclude',
+    'CharacterState',
     'ExcludeDecision',
     'Reason',
     'ShouldExclude',
