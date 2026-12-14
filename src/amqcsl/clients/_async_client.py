@@ -73,6 +73,8 @@ from amqcsl.objects._db_types import (
     TrackPutArtistCredit,
 )
 from amqcsl.objects._obj_consts import TrackType
+from amqcsl.query._expr import OrderBy, Where
+from amqcsl.query._fields import ArtistRecord, SongRecord, TrackRecord
 from amqcsl.queues._core import GroupAbortedError, GroupState, Queue, QueueGroup, save_recovery
 
 from ._client_consts import DB_URL
@@ -555,6 +557,8 @@ class AsyncDBClient:
         missing_info: bool = False,
         from_active_list: bool | None = None,
         batch_size: int = 50,
+        where: Where[TrackRecord] | None = None,
+        order_by: OrderBy[TrackRecord] | None = None,
     ) -> AsyncIterator[CSLTrack]:
         """Iterate over tracks matching the search parameters
 
@@ -566,6 +570,10 @@ class AsyncDBClient:
             missing_info: Restrict to songs missing info
             from_active_list: Restrict to songs from active list, defaults to True if active_list is given and False otherwise
             batch_size: How many tracks to query at once (page size)
+            where: Filter evaluated by the database, built from :py:data:`amqcsl.query.track` or a raw
+                Dynamic LINQ string
+            order_by: Sort keys from :py:data:`amqcsl.query.track`, or a raw Dynamic LINQ string; include a
+                unique key such as ``track.id`` so pages don't overlap
 
         Yields:
             CSLTrack
@@ -579,6 +587,8 @@ class AsyncDBClient:
             missing_info=missing_info,
             from_active_list=from_active_list,
             batch_size=batch_size,
+            where=where,
+            order_by=order_by,
         )
         async with aclosing(self._process_stream(bundle)) as items:
             async for item in items:
@@ -589,12 +599,18 @@ class AsyncDBClient:
         search_term: str,
         *,
         batch_size: int = 50,
+        where: Where[SongRecord] | None = None,
+        order_by: OrderBy[SongRecord] | None = None,
     ) -> AsyncIterator[CSLSongSample]:
         """Iterate over songs matching the search term
 
         Args:
             search_term: Term to search for
             batch_size: Number of songs per page
+            where: Filter evaluated by the database, built from :py:data:`amqcsl.query.song` or a raw
+                Dynamic LINQ string
+            order_by: Sort keys from :py:data:`amqcsl.query.song`, or a raw Dynamic LINQ string; include a
+                unique key such as ``song.id`` so pages don't overlap
 
         Yields:
             CSLSongSample
@@ -603,6 +619,8 @@ class AsyncDBClient:
             self,
             search_term=search_term,
             batch_size=batch_size,
+            where=where,
+            order_by=order_by,
         )
         async with aclosing(self._process_stream(bundle)) as items:
             async for item in items:
@@ -613,12 +631,18 @@ class AsyncDBClient:
         search_term: str,
         *,
         batch_size: int = 50,
+        where: Where[ArtistRecord] | None = None,
+        order_by: OrderBy[ArtistRecord] | None = None,
     ) -> AsyncIterator[CSLArtistSample]:
         """Iterate over artists matching the search term
 
         Args:
             search_term: Term to search for
             batch_size: Number of artists per page
+            where: Filter evaluated by the database, built from :py:data:`amqcsl.query.artist` or a raw
+                Dynamic LINQ string
+            order_by: Sort keys from :py:data:`amqcsl.query.artist`, or a raw Dynamic LINQ string; include a
+                unique key such as ``artist.id`` so pages don't overlap
 
         Yields:
             CSLArtistSample
@@ -627,6 +651,8 @@ class AsyncDBClient:
             self,
             search_term=search_term,
             batch_size=batch_size,
+            where=where,
+            order_by=order_by,
         )
         async with aclosing(self._process_stream(bundle)) as items:
             async for item in items:

@@ -22,6 +22,8 @@ from amqcsl.objects._json_types import (
     QueryTrack,
 )
 from amqcsl.objects._serialization import from_json
+from amqcsl.query._expr import OrderBy, Where, render_order_by, render_where
+from amqcsl.query._fields import ArtistRecord, SongRecord, TrackRecord
 
 from ._core import Items, StreamingBundle, StreamingVendor, httpClient
 
@@ -180,6 +182,10 @@ class IterTracksBundle(PageBundle[CSLTrack]):
     missing_audio: bool
     missing_info: bool
     from_active_list: bool | None = field(converter=Converter(_from_active_list, takes_self=True))
+    #: Rendered Dynamic LINQ filter, or an empty string for none
+    where: str = ''
+    #: Rendered Dynamic LINQ sort keys, or an empty string for the default order
+    order_by: str = ''
 
     @classmethod
     def from_client(
@@ -192,6 +198,8 @@ class IterTracksBundle(PageBundle[CSLTrack]):
         missing_info: bool = False,
         from_active_list: bool | None = None,
         batch_size: int = 100,
+        where: Where[TrackRecord] | None = None,
+        order_by: OrderBy[TrackRecord] | None = None,
     ) -> 'IterTracksBundle':
         return IterTracksBundle(
             search_term=search_term,
@@ -200,6 +208,8 @@ class IterTracksBundle(PageBundle[CSLTrack]):
             missing_audio=missing_audio,
             missing_info=missing_info,
             from_active_list=from_active_list,
+            where=render_where(where),
+            order_by=render_order_by(order_by),
             max_batch_size=client.max_batch_size,
             max_query_size=client.max_query_size,
             batch_size=batch_size,
@@ -210,9 +220,9 @@ class IterTracksBundle(PageBundle[CSLTrack]):
     def body(self) -> QueryTrack:
         body: QueryTrack = {
             'activeListId': getattr(self.active_list, 'id', None),
-            'filter': '',
+            'filter': self.where,
             'groupFilters': [group.id for group in self.groups],
-            'orderBy': '',
+            'orderBy': self.order_by,
             'quickFilters': [
                 idx
                 for idx, val in enumerate(
@@ -258,12 +268,18 @@ class IterTracksBundle(PageBundle[CSLTrack]):
         if self.from_active_list:
             flags.append('from_active_list')
         yield 'flags', flags, flags
+        yield 'where', self.where, ''
+        yield 'order_by', self.order_by, ''
         yield 'batch_size', self.batch_size
 
 
 @frozen
 class IterSongsBundle(PageBundle[CSLSongSample]):
     search_term: str
+    #: Rendered Dynamic LINQ filter, or an empty string for none
+    where: str = ''
+    #: Rendered Dynamic LINQ sort keys, or an empty string for the default order
+    order_by: str = ''
 
     @classmethod
     def from_client(
@@ -271,9 +287,13 @@ class IterSongsBundle(PageBundle[CSLSongSample]):
         client: 'DBClient | AsyncDBClient',
         search_term: str,
         batch_size: int = 100,
+        where: Where[SongRecord] | None = None,
+        order_by: OrderBy[SongRecord] | None = None,
     ) -> 'IterSongsBundle':
         return IterSongsBundle(
             search_term=search_term,
+            where=render_where(where),
+            order_by=render_order_by(order_by),
             max_batch_size=client.max_batch_size,
             max_query_size=client.max_query_size,
             batch_size=batch_size,
@@ -284,8 +304,8 @@ class IterSongsBundle(PageBundle[CSLSongSample]):
     def params(self) -> QuerySong:
         params: QuerySong = {
             'searchTerm': self.search_term,
-            'orderBy': '',
-            'filter': '',
+            'orderBy': self.order_by,
+            'filter': self.where,
             'skip': -1,
             'take': -1,
         }
@@ -310,12 +330,18 @@ class IterSongsBundle(PageBundle[CSLSongSample]):
     @override
     def __rich_repr__(self) -> rich.repr.Result:
         yield 'search_term', self.search_term
+        yield 'where', self.where, ''
+        yield 'order_by', self.order_by, ''
         yield 'batch_size', self.batch_size
 
 
 @frozen
 class IterArtistsBundle(PageBundle[CSLArtistSample]):
     search_term: str
+    #: Rendered Dynamic LINQ filter, or an empty string for none
+    where: str = ''
+    #: Rendered Dynamic LINQ sort keys, or an empty string for the default order
+    order_by: str = ''
 
     @classmethod
     def from_client(
@@ -323,9 +349,13 @@ class IterArtistsBundle(PageBundle[CSLArtistSample]):
         client: 'DBClient | AsyncDBClient',
         search_term: str,
         batch_size: int = 100,
+        where: Where[ArtistRecord] | None = None,
+        order_by: OrderBy[ArtistRecord] | None = None,
     ) -> 'IterArtistsBundle':
         return IterArtistsBundle(
             search_term=search_term,
+            where=render_where(where),
+            order_by=render_order_by(order_by),
             max_batch_size=client.max_batch_size,
             max_query_size=client.max_query_size,
             batch_size=batch_size,
@@ -336,8 +366,8 @@ class IterArtistsBundle(PageBundle[CSLArtistSample]):
     def params(self) -> QueryArtist:
         params: QueryArtist = {
             'searchTerm': self.search_term,
-            'orderBy': '',
-            'filter': '',
+            'orderBy': self.order_by,
+            'filter': self.where,
             'skip': -1,
             'take': -1,
         }
@@ -362,4 +392,6 @@ class IterArtistsBundle(PageBundle[CSLArtistSample]):
     @override
     def __rich_repr__(self) -> rich.repr.Result:
         yield 'search_term', self.search_term
+        yield 'where', self.where, ''
+        yield 'order_by', self.order_by, ''
         yield 'batch_size', self.batch_size

@@ -6,6 +6,7 @@ API Reference
 
    client
    queues
+   query
    bundles
    objects
    errors

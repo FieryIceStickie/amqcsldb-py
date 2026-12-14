@@ -3,6 +3,7 @@ import json
 import mimetypes
 from collections.abc import AsyncIterable
 from contextlib import AsyncExitStack
+from datetime import UTC, datetime
 from email.parser import BytesParser
 from email.policy import default
 from pathlib import Path
@@ -11,12 +12,12 @@ from typing import Any, cast
 import niquests
 import pytest
 from attrs import evolve
-from helpers import collect, finish, first, json_fields, load, mock_response, request_body, settle
+from helpers import collect, finish, first, json_fields, load, mock_response, query_params, request_body, settle
 from niquests import HTTPError, Response
 from niquests import PreparedRequest as Request
 from niquests_mock import MockRouter as Router
 
-from amqcsl import AsyncDBClient, DBClient
+from amqcsl import AsyncDBClient, DBClient, query
 from amqcsl.clients import _http_utils
 from amqcsl.clients._http_utils import AsyncMultipartUpload, MultipartUpload, build_request
 from amqcsl.objects import (
@@ -35,6 +36,7 @@ from amqcsl.objects import (
 from amqcsl.objects._db_types import ArtistCredit, CSLArtistSample
 from amqcsl.objects._json_types import JSONArtist, JSONArtistSample, JSONMetadata, JSONSong, JSONTrack
 from amqcsl.objects._obj_consts import EMPTY_ID
+from amqcsl.query import track as q
 from amqcsl.queues import StandardQueue
 
 pytestmark = pytest.mark.asyncio
@@ -1469,3 +1471,42 @@ async def test_read_retries_release_request_slot_while_waiting(
     await client.track_edit(track, name='Concurrent')
     assert await retried is None
     assert order == ['metadata', 'edit', 'metadata']
+
+
+async def test_track_search_sends_filter_and_ordering(
+    client: DBClient | AsyncDBClient,
+    router: Router,
+    track: CSLTrack,
+) -> None:
+    track_json = load('sunshine/tracks')[0]
+    route = router.post('/api/tracks').respond(json={'tracks': [track_json], 'count': 1})
+    since = datetime(2026, 1, 2, tzinfo=UTC)
+    await collect(client.iter_tracks(where=(q.updated_at >= since) & (q.type == 'Vocal'), order_by=[q.name, q.id]))
+    body = json.loads(request_body(route.calls[-1].request))
+    assert body['filter'] == '(UpdatedAt >= DateTime(2026, 1, 2, 0, 0, 0, 0, DateTimeKind.Utc)) && (Type == "Vocal")'
+    assert body['orderBy'] == 'Name, Id'
+    await collect(client.iter_tracks(where='Year > 2000', order_by='Year desc'))
+    body = json.loads(request_body(route.calls[-1].request))
+    assert (body['filter'], body['orderBy']) == ('Year > 2000', 'Year desc')
+    await collect(client.iter_tracks())
+    body = json.loads(request_body(route.calls[-1].request))
+    assert (body['filter'], body['orderBy']) == ('', '')
+
+
+async def test_song_and_artist_searches_send_filter_and_ordering(
+    client: DBClient | AsyncDBClient,
+    router: Router,
+) -> None:
+    songs = router.get(path='/api/songs').respond(json={'songs': [], 'count': 0})
+    artists = router.get(path='/api/artists').respond(json={'artists': [], 'count': 0})
+    s, a = query.song, query.artist
+    await collect(client.iter_songs('term', where=s.name.contains('x'), order_by=[s.created_at.desc(), s.id]))
+    await collect(client.iter_artists('term', where=a.type == 'Group', order_by=[a.updated_at, a.id]))
+    song_params, artist_params = query_params(songs.calls[-1].request), query_params(artists.calls[-1].request)
+    assert (song_params['filter'], song_params['orderBy']) == ('Name.Contains("x")', 'CreatedAt desc, Id')
+    assert (artist_params['filter'], artist_params['orderBy']) == ('Type == "Group"', 'UpdatedAt, Id')
+    await collect(client.iter_songs('term', where='Name == "x"', order_by='Name, Id'))
+    await collect(client.iter_artists('term', where='Name == "y"', order_by='Id'))
+    song_params, artist_params = query_params(songs.calls[-1].request), query_params(artists.calls[-1].request)
+    assert (song_params['filter'], song_params['orderBy']) == ('Name == "x"', 'Name, Id')
+    assert (artist_params['filter'], artist_params['orderBy']) == ('Name == "y"', 'Id')

@@ -163,3 +163,6 @@ Version 1.3.0
 #. Add ``kinds`` and ``only_metadata_removals`` to :py:class:`~amqcsl.queues.GroupedQueueOptions` for filtering
    displayed targets, and matching ``--kind`` and ``--only-metadata-removals`` flags to ``amqcsl queue display``.
    See :doc:`advanced/queues` and :doc:`advanced/cli`.
+#. Add :py:mod:`amqcsl.query` for building track, song, and artist filters and sort orders, and ``where``/``order_by`` to
+   :py:meth:`~amqcsl.DBClient.iter_tracks`, :py:meth:`~amqcsl.DBClient.iter_songs`, and
+   :py:meth:`~amqcsl.DBClient.iter_artists`. See :doc:`advanced/queries`.
