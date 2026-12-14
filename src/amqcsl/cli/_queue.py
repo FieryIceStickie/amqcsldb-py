@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, cast
 
@@ -11,9 +12,44 @@ from dotenv import load_dotenv
 from rich.console import Console
 
 from amqcsl import AsyncDBClient
-from amqcsl.queues import GroupedQueue, Queue, StandardQueue
+from amqcsl.queues import GroupedQueue, GroupedQueueOptions, Queue, StandardQueue
 
 app = typer.Typer(no_args_is_help=True, help='Display and run saved queues.')
+
+
+class TargetKind(StrEnum):
+    """Grouped queue target categories accepted by ``--kind``."""
+
+    TRACKS = 'tracks'
+    SONGS = 'songs'
+    ARTISTS = 'artists'
+
+
+def _parse_kinds(values: list[str] | None) -> list[TargetKind] | None:
+    """Split comma-separated ``--kind`` values into target categories.
+
+    Args:
+        values: Raw option values, possibly repeated.
+
+    Returns:
+        The selected categories, or None when the option wasn't given.
+
+    Raises:
+        BadParameter: A value isn't a known target category.
+    """
+    if values is None:
+        return None
+    kinds: list[TargetKind] = []
+    for value in values:
+        for name in value.split(','):
+            try:
+                kinds.append(TargetKind(name.strip()))
+            except ValueError:
+                choices = ', '.join(TargetKind)
+                raise typer.BadParameter(
+                    f'Unknown kind {name.strip()!r}; expected {choices}', param_hint='--kind'
+                ) from None
+    return kinds
 
 
 def _load_queue(path: Path) -> Queue[Any]:
@@ -51,13 +87,39 @@ def display(
         Path,
         typer.Argument(exists=True, file_okay=True, dir_okay=False, readable=True, help='Saved queue JSON file'),
     ],
+    kind: Annotated[
+        list[str] | None,
+        typer.Option(
+            metavar='tracks,songs,artists',
+            help='Only show these comma-separated targets in a grouped queue',
+        ),
+    ] = None,
+    only_metadata_removals: Annotated[
+        bool,
+        typer.Option(
+            '--only-metadata-removals',
+            help='Only show tracks and songs with metadata removals in a grouped queue',
+        ),
+    ] = False,
 ) -> None:
     """Display a saved queue on stdout without contacting the database.
 
     Args:
         path: Saved queue JSON file.
+        kind: Comma-separated grouped queue target categories to show, or None for all of them.
+        only_metadata_removals: Whether to hide tracks and songs without metadata removals.
     """
-    Console().print(_load_queue(path).display())
+    kinds = _parse_kinds(kind)
+    queue = _load_queue(path)
+    if not isinstance(queue, GroupedQueue):
+        if kinds or only_metadata_removals:
+            raise typer.BadParameter('Filters are only supported for grouped queues')
+        Console().print(queue.display())
+        return
+    options = GroupedQueueOptions(only_metadata_removals=only_metadata_removals)
+    if kinds:
+        options['kinds'] = {target.value for target in kinds}
+    Console().print(queue.display(options))
 
 
 @app.command()

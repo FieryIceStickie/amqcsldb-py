@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from typing import Any, ClassVar, Literal, Self, TypedDict, cast, override
 
 from attrs import Attribute, define, field
@@ -38,9 +38,14 @@ class GroupedQueueOptions(TypedDict, total=False):
 
     Attributes:
         width: Maximum panel width in columns; defaults to 100.
+        kinds: Target categories to show; defaults to all of them.
+        only_metadata_removals: Only show tracks and songs with pending metadata removals.
+            Artists are unaffected.
     """
 
     width: int
+    kinds: Collection[GroupKind]
+    only_metadata_removals: bool
 
 
 @define
@@ -192,6 +197,26 @@ def _target(bundle: Bundle[Any]) -> tuple[GroupKind, str, GroupTarget]:
             raise TypeError(
                 f'GroupedQueue does not support {type(bundle).__name__}; expected a track, song, or artist edit'
             )
+
+
+def _is_displayed(kind: GroupKind, pending: PendingGroup[Any], options: GroupedQueueOptions) -> bool:
+    """Check whether a pending group passes the display filters.
+
+    Args:
+        kind: Target category of the group.
+        pending: Group to check.
+        options: Display options containing the filters.
+
+    Returns:
+        Whether the group's panel should be shown.
+    """
+    if kind not in options.get('kinds', (kind,)):
+        return False
+    if kind != 'artists' and options.get('only_metadata_removals', False):
+        return any(
+            isinstance(bundle, (TrackDeleteMetadataBundle, SongDeleteMetadataBundle)) for bundle in pending.bundles
+        )
+    return True
 
 
 def _request_label(bundle: Bundle[Any]) -> str:
@@ -428,17 +453,23 @@ class GroupedQueue(Queue[GroupedQueueOptions]):
         """Stack one identity-and-edits panel per pending target in appearance order.
 
         Args:
-            options: Panel width, or None for the default width of 100 columns.
+            options: Panel width and filters, or None to show every target at 100 columns.
 
         Returns:
-            The grouped panels, or a dim message when the queue is empty.
+            The grouped panels, or a dim message when nothing is shown.
         """
-        width = options.get('width', 100) if options is not None else 100
+        options = options if options is not None else GroupedQueueOptions()
+        width = options.get('width', 100)
         if width <= 0:
             raise ValueError('Display width must be positive')
         if not self._order:
             return Text('No pending edits', style='dim')
-        return Group(*(self._bucket(kind)[key].display(width) for kind, key in self._order))
+        shown = [
+            pending.display(width)
+            for kind, key in self._order
+            if _is_displayed(kind, pending := self._bucket(kind)[key], options)
+        ]
+        return Group(*shown) if shown else Text('No pending edits match these options', style='dim')
 
     @override
     def summarize(self) -> str:

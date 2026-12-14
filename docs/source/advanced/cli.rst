@@ -14,7 +14,14 @@ Review or run a saved standard or grouped queue. The queue type is read from its
     amqcsl queue display queue.json
     amqcsl queue run queue.json > remaining.json
 
-``display`` prints the queue to stdout without contacting the database.
+``display`` prints the queue to stdout without contacting the database. For grouped queues, ``--kind`` limits it
+to a comma-separated list of ``tracks``, ``songs``, and ``artists``, and ``--only-metadata-removals`` hides
+tracks and songs that aren't having any metadata removed:
+
+.. code-block:: zsh
+
+    amqcsl queue display queue.json --kind=tracks,songs --only-metadata-removals
+
 ``run`` processes queued edits with the async client and the queue's worker settings,
 stopping on the first error. It writes
 remaining work as JSON to stdout, including an empty queue after success. Both commands

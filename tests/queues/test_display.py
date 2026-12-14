@@ -18,13 +18,13 @@ from amqcsl.objects import (
     NewSong,
     TrackPutArtistCredit,
 )
-from amqcsl.queues import GroupedQueue
+from amqcsl.queues import GroupedQueue, GroupedQueueOptions
 
 
-def render(queue: GroupedQueue, width: int = 100) -> str:
+def render(queue: GroupedQueue, width: int = 100, options: GroupedQueueOptions | None = None) -> str:
     """Render a queue without ANSI escapes at the requested console width."""
     output = StringIO()
-    Console(file=output, width=width, color_system=None).print(queue)
+    Console(file=output, width=width, color_system=None).print(queue if options is None else queue.display(options))
     return output.getvalue()
 
 
@@ -235,3 +235,29 @@ def test_metadata_headers_distinguish_targets_and_credit_aliases_use_plain_quote
     assert 'Language (Artist)' in text and 'Language (Song)' in text
     assert 'Composer' in text and 'as "Alias"' in text
     assert '“' not in text and '”' not in text
+
+
+def test_display_filters_by_kind_and_metadata_removals(track: CSLTrack) -> None:
+    removal = evolve(track, id='track-removal')
+    edited = evolve(track, id='track-edit')
+    song = CSLSong('song-edit', 'Song', None, '2026-01-01', [], [])
+    song_removal = evolve(song, id='song-removal')
+    queue = GroupedQueue()
+    queue.track_edit(edited, name='Edited')
+    queue.track_edit(removal, name='Also edited')
+    queue.track_remove_metadata(removal, CSLExtraMetadata('extra', 2, 'Character', 'Old character'))
+    queue.song_edit(song, 'New name', None)
+    queue.song_delete_metadata(song_removal, CSLExtraMetadata('song-extra', 2, 'Character', 'Old character'))
+    targets = ('track-edit', 'track-removal', 'song-edit', 'song-removal')
+
+    def shown(options: GroupedQueueOptions) -> list[str]:
+        text = render(queue, options=options)
+        return [target for target in targets if target in text]
+
+    assert shown({}) == [*targets]
+    assert shown({'kinds': ['tracks']}) == ['track-edit', 'track-removal']
+    assert shown({'kinds': {'songs'}}) == ['song-edit', 'song-removal']
+    assert shown({'only_metadata_removals': True}) == ['track-removal', 'song-removal']
+    assert shown({'kinds': ['songs'], 'only_metadata_removals': True}) == ['song-removal']
+    assert shown({'kinds': ['artists']}) == []
+    assert 'No pending edits match these options' in render(queue, options={'kinds': ['artists']})

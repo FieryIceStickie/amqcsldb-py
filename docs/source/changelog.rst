@@ -160,3 +160,6 @@ Version 1.3.0
    Edits and uploads still aren't retried. See :doc:`advanced/http`.
 #. Add ``summarize()`` to queues for a plain-text count of pending requests;
    :py:class:`~amqcsl.queues.GroupedQueue` also counts targets and kinds of edit. See :doc:`advanced/queues`.
+#. Add ``kinds`` and ``only_metadata_removals`` to :py:class:`~amqcsl.queues.GroupedQueueOptions` for filtering
+   displayed targets, and matching ``--kind`` and ``--only-metadata-removals`` flags to ``amqcsl queue display``.
+   See :doc:`advanced/queues` and :doc:`advanced/cli`.

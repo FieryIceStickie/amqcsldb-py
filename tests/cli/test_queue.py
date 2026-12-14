@@ -2,12 +2,13 @@ import json
 from pathlib import Path
 
 import pytest
+from attrs import evolve
 from helpers import mock_response
 from niquests_mock import MockRouter as Router
 from typer.testing import CliRunner
 
 from amqcsl.cli import app
-from amqcsl.objects import CSLTrack
+from amqcsl.objects import CSLExtraMetadata, CSLSong, CSLTrack
 from amqcsl.queues import GroupedQueue, StandardQueue
 
 
@@ -100,3 +101,51 @@ def test_queue_command_requires_an_existing_file(tmp_path: Path, command: str) -
     for path in (tmp_path, tmp_path / 'missing.json'):
         result = CliRunner().invoke(app, ['queue', command, str(path)])
         assert result.exit_code == 2
+
+
+def test_display_filters_grouped_queue(tmp_path: Path, track: CSLTrack) -> None:
+    removal = evolve(track, id='track-removal')
+    song = CSLSong('song-edit', 'Song', None, '2026-01-01', [], [])
+    queue = GroupedQueue()
+    queue.track_edit(evolve(track, id='track-edit'), name='Edited')
+    queue.track_remove_metadata(removal, CSLExtraMetadata('extra', 2, 'Character', 'Old character'))
+    queue.song_edit(song, 'New name', None)
+    path = tmp_path / 'queue.json'
+    with path.open('w') as stream:
+        queue.to_file(stream)
+
+    def shown(*args: str) -> list[str]:
+        result = CliRunner().invoke(app, ['queue', 'display', str(path), *args])
+        assert result.exit_code == 0, result.output
+        return [target for target in ('track-edit', 'track-removal', 'song-edit') if target in result.output]
+
+    assert shown() == ['track-edit', 'track-removal', 'song-edit']
+    assert shown('--kind', 'tracks') == ['track-edit', 'track-removal']
+    assert shown('--kind=tracks,songs') == ['track-edit', 'track-removal', 'song-edit']
+    assert shown('--kind', 'songs, tracks') == ['track-edit', 'track-removal', 'song-edit']
+    assert shown('--kind', 'tracks', '--kind', 'songs') == ['track-edit', 'track-removal', 'song-edit']
+    assert shown('--only-metadata-removals') == ['track-removal']
+    assert shown('--kind', 'songs', '--only-metadata-removals') == []
+
+
+@pytest.mark.parametrize('args', [['--kind', 'tracks'], ['--only-metadata-removals']])
+def test_display_filters_reject_standard_queue(tmp_path: Path, track: CSLTrack, args: list[str]) -> None:
+    queue = StandardQueue()
+    queue.track_edit(track, name='Proposed name')
+    path = tmp_path / 'queue.json'
+    with path.open('w') as stream:
+        queue.to_file(stream)
+    result = CliRunner().invoke(app, ['queue', 'display', str(path), *args])
+    assert result.exit_code == 2
+    assert 'only supported for grouped queues' in result.output
+
+
+def test_display_rejects_unknown_kind(tmp_path: Path, track: CSLTrack) -> None:
+    queue = GroupedQueue()
+    queue.track_edit(track, name='Proposed name')
+    path = tmp_path / 'queue.json'
+    with path.open('w') as stream:
+        queue.to_file(stream)
+    result = CliRunner().invoke(app, ['queue', 'display', str(path), '--kind=tracks,albums'])
+    assert result.exit_code == 2
+    assert "Unknown kind 'albums'" in result.output

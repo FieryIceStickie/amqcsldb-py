@@ -108,6 +108,14 @@ Printing a grouped queue shows one panel per track or song, with its current nam
 and the pending changes underneath. Removals are red and additions are green. To change the panel width (100 by default),
 use ``Console().print(queue.display({'width': 80}))``.
 
+You can also filter which panels are shown. ``kinds`` picks the targets to show, and ``only_metadata_removals``
+hides tracks and songs that aren't having any metadata removed:
+
+.. code-block:: python
+
+    Console().print(queue.display({'kinds': ['songs']}))
+    Console().print(queue.display({'kinds': ['tracks'], 'only_metadata_removals': True}))
+
 For a shorter overview, ``queue.summarize()`` counts the pending requests and targets, then breaks them down by
 kind of edit:
 
