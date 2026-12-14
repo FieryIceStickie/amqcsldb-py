@@ -97,6 +97,34 @@ def make(
         dest_file.write(file.read().replace('TEMPLATE_SCRIPT_NAME', dest_path.stem))
 
 
+@app.command()
+def mcp(
+    session_path: Annotated[
+        Path,
+        typer.Option(help='File holding the session cookie'),
+    ] = Path(DEFAULT_SESSION_PATH),
+    allow_list_edits: Annotated[
+        bool,
+        typer.Option(help='Allow creating and editing lists, confirming each change with you first'),
+    ] = False,
+):
+    """Run a read-only MCP server over stdio.
+
+    Rereads the session file before every tool call, so an expired cookie can be replaced without a restart.
+    """
+    try:
+        from amqcsl.mcp import build_server
+    except ImportError:
+        typer.echo(
+            'Error: the MCP server needs the mcp extra, install it with: pip install "amqcsldb-py[mcp]"', err=True
+        )
+        raise typer.Exit(code=1)
+    if not session_path.is_file():
+        typer.echo(f'Error: session file {session_path} does not exist', err=True)
+        raise typer.Exit(code=1)
+    build_server(session_path.resolve(), allow_list_edits=allow_list_edits).run()
+
+
 @app.callback()
 def callback():
     """

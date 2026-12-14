@@ -168,3 +168,9 @@ Version 1.3.0
    :py:meth:`~amqcsl.DBClient.iter_artists`. See :doc:`advanced/queries`.
 #. Add :py:class:`~amqcsl.workflows.character.CharacterState` for remembering exclusion answers and the last run
    between script runs; the ``character`` template saves it next to the script. See :doc:`workflows/character`.
+#. Add ``amqcsl mcp``, a read-only MCP server for browsing the db using your session file, behind the new ``mcp``
+   extra. ``--allow-list-edits`` adds list creation and editing, confirmed by you each time.
+   See :doc:`advanced/mcp`.
+#. Add ``SessionAuthBundle`` for authenticating with only a session cookie, and let ``GetSongBundle``,
+   ``GetArtistBundle``, and ``GetMetadataBundle`` take anything with an ``id``
+   (:py:class:`~amqcsl.objects.HasId`), like a :py:class:`~amqcsl.objects.CSLTrackRef`.

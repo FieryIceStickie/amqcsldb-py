@@ -18,7 +18,6 @@ from amqcsl.objects._db_types import (
     AlbumTrack,
     ArtistCredit,
     CSLArtist,
-    CSLArtistSample,
     CSLExtraMetadata,
     CSLGroup,
     CSLList,
@@ -29,6 +28,7 @@ from amqcsl.objects._db_types import (
     CSLTrack,
     CSLTrackRef,
     ExtraMetadata,
+    HasId,
     Metadata,
     NewSong,
     TrackPutArtistCredit,
@@ -101,6 +101,35 @@ def metadata_entry(
     return EntryEdit(target_type, target_id, key)
 
 
+def set_session_cookie(client: httpClient, session_cookie: str) -> None:
+    """Attach the session cookie to the client for the db host.
+
+    Args:
+        client: HTTP session
+        session_cookie: Value of the session-id cookie
+    """
+    host = urlsplit(DB_URL).hostname
+    assert host is not None
+    client.cookies.set(  # type: ignore[reportUnknownMemberType]
+        'session-id',
+        session_cookie,
+        domain=host,
+        path='/',
+        secure=True,
+    )
+
+
+def check_admin(res: niquests.Response) -> None:
+    """Check that an /api/auth/me response belongs to an admin.
+
+    Raises:
+        LoginError: If the user doesn't have admin privileges
+    """
+    user = res.json()
+    if 'ADMIN' not in user['roles']:
+        raise LoginError(f'User {user["name"]} does not have admin privileges')
+
+
 @frozen
 class AuthBundle(Bundle[None]):
     username: str | None
@@ -158,15 +187,7 @@ class AuthBundle(Bundle[None]):
             RuntimeError: If login fails for an unexpected reason
         """
         session_cookie = self.get_session_cookie()
-        host = urlsplit(DB_URL).hostname
-        assert host is not None
-        client.cookies.set(  # type: ignore[reportUnknownMemberType]
-            'session-id',
-            session_cookie,
-            domain=host,
-            path='/',
-            secure=True,
-        )
+        set_session_cookie(client, session_cookie)
         res: niquests.Response | None = None
 
         try:
@@ -199,13 +220,41 @@ class AuthBundle(Bundle[None]):
             raise
 
         logger.info('Auth successful')
-        if 'ADMIN' not in res.json()['roles']:
-            raise LoginError(f'User {res.json()["name"]} does not have admin privileges')
+        check_admin(res)
 
     @override
     def __rich_repr__(self) -> rich.repr.Result:
         yield 'username', self.username
         yield 'session_path', self.session_path
+
+
+@frozen
+class SessionAuthBundle(Bundle[None]):
+    """Verify a session cookie without ever logging in or touching a session file."""
+
+    session_cookie: str = field(repr=False)
+
+    @override
+    def vendor(self, client: httpClient) -> SingleVendor[None]:
+        """Verify that the session cookie is valid and the user has admin
+
+        Raises:
+            LoginError: If the cookie is empty or expired, or the user isn't an admin
+        """
+        if not self.session_cookie:
+            raise LoginError('Session cookie must not be empty')
+        set_session_cookie(client, self.session_cookie)
+        logger.info('Trying session cookie')
+        res = yield build_request(client, 'GET', '/api/auth/me')
+        if res.status_code == 401:
+            raise LoginError('Session cookie is invalid or expired')
+        res.raise_for_status()
+        logger.info('Auth successful')
+        check_admin(res)
+
+    @override
+    def __rich_repr__(self) -> rich.repr.Result:
+        yield 'session_cookie', '...'
 
 
 @frozen
@@ -273,7 +322,7 @@ class GroupBundle(Bundle[CSLGroups]):
 
 @frozen
 class GetSongBundle(Bundle[CSLSong]):
-    song: CSLSongSample
+    song: HasId
 
     @override
     def vendor(self, client: httpClient) -> SingleVendor[CSLSong]:
@@ -292,7 +341,7 @@ class GetSongBundle(Bundle[CSLSong]):
 
 @frozen
 class GetArtistBundle(Bundle[CSLArtist]):
-    artist: CSLArtistSample
+    artist: HasId
 
     @override
     def vendor(self, client: httpClient) -> SingleVendor[CSLArtist]:
@@ -311,7 +360,7 @@ class GetArtistBundle(Bundle[CSLArtist]):
 
 @frozen
 class GetMetadataBundle(Bundle[CSLMetadata | None]):
-    track: CSLTrack
+    track: HasId
 
     @override
     def vendor(self, client: httpClient) -> SingleVendor[CSLMetadata | None]:
@@ -332,7 +381,11 @@ class GetMetadataBundle(Bundle[CSLMetadata | None]):
 
     @override
     def __rich_repr__(self) -> rich.repr.Result:
-        yield 'track', self.track.simp
+        match self.track:
+            case CSLTrack() as track:
+                yield 'track', track.simp
+            case ref:
+                yield 'track_id', ref.id
 
 
 @frozen

@@ -10,4 +10,5 @@ API Reference
    bundles
    objects
    errors
+   mcp
    workflows/index

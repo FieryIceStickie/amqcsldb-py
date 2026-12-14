@@ -451,13 +451,16 @@ class AsyncDBClient:
 
     # --- Initialization ---
 
+    def _auth_bundle(self) -> Bundle[None]:
+        """Build the bundle that verifies permissions when the client opens."""
+        return AuthBundle(self.username, self.password, self.session_path)
+
     async def __aenter__(self) -> Self:
         logger.info('Creating client')
         self._client = niquests.AsyncSession(base_url=DB_URL, timeout=(10, 30))
         try:
             logger.info('Verifying permissions')
-            bundle = AuthBundle(self.username, self.password, self.session_path)
-            await self.process(bundle)
+            await self.process(self._auth_bundle())
             await self.refresh_lists()
             await self.refresh_groups()
         except BaseException:

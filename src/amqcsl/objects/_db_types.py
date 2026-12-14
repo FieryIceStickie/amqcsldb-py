@@ -1,5 +1,5 @@
 import datetime as dt
-from typing import override
+from typing import Protocol, override
 
 import rich.repr
 from attrs import frozen
@@ -14,6 +14,14 @@ from ._obj_consts import (
     SongRelationType,
     TrackType,
 )
+
+
+class HasId(Protocol):
+    """Anything with a db id, like a sample object or a :py:class:`CSLTrackRef`."""
+
+    @property
+    def id(self) -> str: ...
+
 
 # --- DB Mirrors ---
 

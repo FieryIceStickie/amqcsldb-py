@@ -21,6 +21,7 @@ AMQCSLdb is a Python api wrapper for the |AMQ| Custom Song List database.
    advanced/serialization
    advanced/queues
    advanced/cli
+   advanced/mcp
 
 .. toctree::
    :maxdepth: 2

@@ -24,10 +24,14 @@ docs = [
     "sphinx-design>=0.6.1",
     "sphinx-autobuild>=2024.10.3",
 ]
+mcp = [
+    "mcp>=2.3.0",
+]
 
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.1",
+    "mcp>=2.3.0",
     "niquests-mock>=0.5.1",
     "pre-commit>=4.2.0",
     "pytest>=8.3.5",
