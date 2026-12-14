@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 
@@ -5,9 +6,11 @@ import pytest
 from attrs import evolve
 from helpers import mock_response
 from niquests_mock import MockRouter as Router
+from rich.progress import Progress
 from typer.testing import CliRunner
 
 from amqcsl.cli import app
+from amqcsl.cli._queue import _watch_progress  # type: ignore[reportPrivateUsage]
 from amqcsl.objects import CSLExtraMetadata, CSLSong, CSLTrack
 from amqcsl.queues import GroupedQueue, StandardQueue
 
@@ -60,7 +63,26 @@ def test_run_processes_bundles_and_outputs_remaining_work(
     assert (tmp_path / 'cli-session.txt').exists()
     restored = queue_class.from_json(json.loads(result.stdout))
     assert len(restored) == int(failure)
+    assert ('0/1' if failure else '1/1') in result.stderr
     assert path.read_bytes() == original
+
+
+@pytest.mark.asyncio
+async def test_run_progress_counts_finished_bundles_while_running(track: CSLTrack) -> None:
+    queue = StandardQueue()
+    queue.track_edit(track, name='First')
+    queue.track_edit(evolve(track, id='other-track'), name='Second')
+    progress = Progress(disable=True)
+    task = progress.add_task('Running queue', total=2)
+    watcher = asyncio.create_task(_watch_progress(queue, 2, progress, task))
+    await asyncio.sleep(0)
+    assert progress.tasks[0].completed == 0
+    (first,) = next(iter(queue)).bundles[:1]
+    queue.complete(first)
+    await asyncio.sleep(0.3)
+    watcher.cancel()
+    await asyncio.gather(watcher, return_exceptions=True)
+    assert progress.tasks[0].completed == 1
 
 
 @pytest.mark.parametrize('command', ['run', 'display'])

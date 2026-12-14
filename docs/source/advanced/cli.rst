@@ -26,6 +26,7 @@ tracks and songs that aren't having any metadata removed:
 stopping on the first error. It writes
 remaining work as JSON to stdout, including an empty queue after success. Both commands
 leave the input file unchanged. Use a different output file when redirecting recovery JSON.
+While it runs, ``run`` shows a progress bar on stderr, so it doesn't end up in the redirected JSON.
 
 ``run`` reads ``AMQ_USERNAME``, ``AMQ_PASSWORD``, and ``SESSION_PATH`` from the environment
 or the current directory's ``.env`` file. Environment variables take priority.

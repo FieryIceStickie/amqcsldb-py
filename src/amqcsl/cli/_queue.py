@@ -10,6 +10,7 @@ from typing import Annotated, Any, cast
 import typer
 from dotenv import load_dotenv
 from rich.console import Console
+from rich.progress import BarColumn, MofNCompleteColumn, Progress, TaskID, TextColumn, TimeElapsedColumn
 
 from amqcsl import AsyncDBClient
 from amqcsl.queues import GroupedQueue, GroupedQueueOptions, Queue, StandardQueue
@@ -131,7 +132,7 @@ def run(
 ) -> None:
     """Run a saved queue and write remaining work as JSON to stdout.
 
-    Read AMQ_USERNAME, AMQ_PASSWORD, and SESSION_PATH from the environment or
+    Show progress on stderr. Read AMQ_USERNAME, AMQ_PASSWORD, and SESSION_PATH from the environment or
     the current directory's .env file. Leave the input queue file unchanged.
 
     Args:
@@ -156,4 +157,35 @@ async def _run_queue(queue: Queue[Any]) -> None:
         password=os.getenv('AMQ_PASSWORD'),
         session_path=Path(session_path),
     ) as client:
-        await client.process_queue(queue)
+        total = len(queue)
+        # Keep stdout for the recovery JSON
+        with Progress(
+            TextColumn('[progress.description]{task.description}'),
+            BarColumn(),
+            MofNCompleteColumn(),
+            TimeElapsedColumn(),
+            console=Console(stderr=True),
+            redirect_stdout=False,
+        ) as progress:
+            task = progress.add_task('Running queue', total=total)
+            watcher = asyncio.create_task(_watch_progress(queue, total, progress, task))
+            try:
+                await client.process_queue(queue)
+            finally:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+                progress.update(task, completed=total - len(queue))
+
+
+async def _watch_progress(queue: Queue[Any], total: int, progress: Progress, task: TaskID) -> None:
+    """Count finished bundles as they leave the queue until cancelled.
+
+    Args:
+        queue: Queue being processed.
+        total: Pending bundles when processing started.
+        progress: Progress display to update.
+        task: Progress task tracking the queue.
+    """
+    while True:
+        progress.update(task, completed=total - len(queue))
+        await asyncio.sleep(0.2)

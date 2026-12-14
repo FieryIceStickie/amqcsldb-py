@@ -174,3 +174,4 @@ Version 1.3.0
 #. Add ``SessionAuthBundle`` for authenticating with only a session cookie, and let ``GetSongBundle``,
    ``GetArtistBundle``, and ``GetMetadataBundle`` take anything with an ``id``
    (:py:class:`~amqcsl.objects.HasId`), like a :py:class:`~amqcsl.objects.CSLTrackRef`.
+#. Show a progress bar on stderr while ``amqcsl queue run`` runs. See :doc:`advanced/cli`.
